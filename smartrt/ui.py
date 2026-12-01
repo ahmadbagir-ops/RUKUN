@@ -121,7 +121,7 @@ def aktivitas_terbaru(u, limit=4):
 
 # ---------------------------------------------------------------- jadwal musyawarah / kegiatan
 def jadwal(u, limit=2):
-    rows = q("SELECT id, nama, jenis, tanggal, lokasi FROM kegiatan WHERE aktif=1 AND tanggal>=date('now','localtime') "
+    rows = q("SELECT id, nama, jenis, tanggal, lokasi FROM kegiatan WHERE aktif=1 AND tanggal>=CURDATE() "
              f"ORDER BY tanggal, id LIMIT {int(limit)}")
     voting = scalar("SELECT COUNT(*) FROM voting WHERE status='aktif' AND berakhir>=?", (date.today().isoformat(),)) or 0
     return dict(kegiatan=[dict(r) for r in rows], voting=voting)

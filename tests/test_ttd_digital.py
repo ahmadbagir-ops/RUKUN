@@ -3,10 +3,10 @@ import html
 import io
 import os
 import re
-import sqlite3
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
+import dbuji  # noqa: E402
 from test_smoke import PNG, app, login, post  # noqa: E402,F401
 
 
@@ -21,7 +21,7 @@ def _surat_selesai(app, w, s, k):
 
 
 def _row(app, sid):
-    con = sqlite3.connect(app.config["DATABASE"]); con.row_factory = sqlite3.Row
+    con = dbuji.buka(app)
     try:
         return con.execute("SELECT * FROM surat WHERE id=?", (sid,)).fetchone()
     finally:
@@ -65,7 +65,7 @@ def test_nama_lama_tetap_setelah_ketua_diganti(app):
     sid, _ = _surat_selesai(app, w, s, k)
     post(k, f"/surat/{sid}/aksi", {"aksi": "setujui"})
     post(s, f"/surat/{sid}/aksi", {"aksi": "arsipkan"})
-    con = sqlite3.connect(app.config["DATABASE"])
+    con = dbuji.buka(app)
     con.execute("UPDATE users SET nama='Ketua Baru' WHERE username='ketua'"); con.commit(); con.close()
     cetak = w.get(f"/surat/{sid}/cetak").data.decode()
     assert "Hendra Wijaya" in cetak and "Ketua Baru" not in cetak     # surat lama tidak ikut berubah
@@ -73,27 +73,6 @@ def test_nama_lama_tetap_setelah_ketua_diganti(app):
     k2 = login(app, "ketua")
     post(k2, f"/surat/{sid2}/aksi", {"aksi": "setujui"})
     assert _row(app, sid2)["ttd_nama"] == "Ketua Baru"                 # surat baru memakai nama baru
-
-
-def test_migrasi_db_lama_mengisi_kode_surat_disetujui(tmp_path):
-    from smartrt import create_app, core
-    db = str(tmp_path / "lama.db")
-    a = create_app({"DATABASE": db, "UPLOAD_FOLDER": str(tmp_path / "u"), "TESTING": True})
-    con = sqlite3.connect(db)
-    con.execute("INSERT INTO surat(warga_id,jenis,keperluan,status,nomor,draf) VALUES(1,'X','Y','selesai','1/A','d')")
-    # tiru database lama: tabel surat tanpa kolom tanda tangan
-    cols = "id,warga_id,jenis,keperluan,keterangan,status,nomor,draf,catatan,created_at,updated_at"
-    con.execute("PRAGMA foreign_keys=OFF")
-    con.execute(f"CREATE TABLE surat_x AS SELECT {cols} FROM surat")
-    con.execute("DROP TABLE surat")
-    con.execute("ALTER TABLE surat_x RENAME TO surat")
-    con.execute("ALTER TABLE users DROP COLUMN ttd_gambar"); con.commit(); con.close()
-    with a.app_context():
-        core.init_db()
-    con = sqlite3.connect(db)
-    tok, nama = con.execute("SELECT ttd_token, ttd_nama FROM surat WHERE nomor='1/A'").fetchone()
-    con.close()
-    assert tok and len(tok) == 32 and nama == "Hendra Wijaya"
 
 
 def test_ttd_dari_pdf(app):
@@ -104,7 +83,7 @@ def test_ttd_dari_pdf(app):
     k = login(app, "ketua")
     r = post(k, "/profil/ttd", {"ttd": (io.BytesIO(pdf), "ttd.pdf")}, content_type="multipart/form-data")
     assert r.status_code == 302
-    con = sqlite3.connect(app.config["DATABASE"])
+    con = dbuji.buka(app)
     nama = con.execute("SELECT ttd_gambar FROM users WHERE username='ketua'").fetchone()[0]
     con.close()
     assert nama and nama.endswith(".png")
@@ -115,6 +94,6 @@ def test_ttd_dari_pdf(app):
     assert b"Tanda tangan saat ini" in k.get("/profil").data
     # PDF rusak / bukan PDF sungguhan ditolak, ttd lama tetap
     post(k, "/profil/ttd", {"ttd": (io.BytesIO(b"%PDF-1.4 rusak"), "x.pdf")}, content_type="multipart/form-data")
-    con = sqlite3.connect(app.config["DATABASE"])
+    con = dbuji.buka(app)
     assert con.execute("SELECT ttd_gambar FROM users WHERE username='ketua'").fetchone()[0] == nama
     con.close()

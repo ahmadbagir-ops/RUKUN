@@ -1,22 +1,42 @@
 # RUKUNIN (Smart RT) — Sistem Informasi Manajemen Lingkungan Digital
 
-Flask + SQLite, satu database terpusat. Semua data (surat, laporan, tagihan, voting, presensi, notifikasi) tersimpan di database;
+Flask + MySQL (XAMPP), satu database terpusat. Semua data (surat, laporan, tagihan, voting, presensi, notifikasi) tersimpan di database;
 tidak ada data statis pengganti. Tampilan Modern Glassmorphism + ilustrasi lingkungan perumahan: sidebar hijau tua di kiri, dashboard di tengah, panel profil di kanan; responsif (HP/tablet/laptop).
 
-## Instalasi & menjalankan
+## Instalasi & menjalankan (dengan XAMPP)
+1. Buka **XAMPP Control Panel**, klik **Start** pada **MySQL** (Apache hanya perlu bila ingin membuka phpMyAdmin).
+2. Jalankan aplikasi:
 ```bash
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python run.py                      # buka http://localhost:5000 contoh
+python run.py                      # buka http://localhost:5000
 ```
-Database `instance/smartrt.db` dibuat otomatis beserta data awal. Reset: hapus folder `instance/` lalu jalankan ulang.
+Database **`rukunin`** beserta seluruh tabel dan data awal dibuat otomatis saat pertama kali dijalankan; tidak ada yang perlu diimpor.
+Pengaturan bawaan cocok dengan XAMPP (host `127.0.0.1`, port `3306`, user `root`, kata sandi kosong). Bila berbeda, set variabel lingkungan:
+
+| Variabel | Bawaan | Keterangan |
+|---|---|---|
+| `DB_HOST` | `127.0.0.1` | alamat server MySQL |
+| `DB_PORT` | `3306` | port MySQL (ubah bila XAMPP memakai port lain, mis. `3307`) |
+| `DB_USER` | `root` | pengguna MySQL |
+| `DB_PASSWORD` | *(kosong)* | kata sandi MySQL |
+| `DB_NAME` | `rukunin` | nama database (dibuat otomatis bila belum ada) |
+
+Contoh (Windows CMD): `set DB_PASSWORD=rahasia` lalu `python run.py`.
+Bila memakai MySQL 8 asli (bukan MariaDB bawaan XAMPP) dengan pengguna berkata sandi, pasang juga `pip install cryptography`.
+Reset data: buka phpMyAdmin → hapus database `rukunin` → jalankan ulang aplikasi (folder `instance/` hanya menyimpan unggahan & kunci rahasia).
+
+### Diagram kelas / ERD dari database
+1. Jalankan aplikasi sekali agar database `rukunin` terbentuk, lalu buka `http://localhost/phpmyadmin`.
+2. Pilih database **rukunin** → tab **Designer**: seluruh 20 tabel beserta 27 relasi *foreign key* tampil sebagai diagram yang bisa diatur dan di-*screenshot*.
+3. Alternatif: tab **Operations → Export** dengan format SQL, atau berkas `smartrt/database/schema.sql` dapat diimpor ke alat pemodelan (MySQL Workbench: *Database → Reverse Engineer*).
 
 **Akses dari HP/tablet:** jalankan di satu komputer, cari IP-nya (mis. `192.168.1.10`), lalu buka `http://192.168.1.10:5000`
 dari perangkat lain di WiFi yang sama. Agar QR presensi memakai alamat itu secara tetap: `PUBLIC_BASE_URL=http://192.168.1.10:5000`.
 
 ## Tampilan (redesign RUKUNIN)
-Konsep **Modern Glassmorphism + Neighborhood Illustration Dashboard**. Backend, database, dan semua fitur lama tidak berubah; yang berubah hanya lapisan tampilan
+Konsep **Modern Glassmorphism + Neighborhood Illustration Dashboard**. Backend, database, dan semua fitur lama tidak berubah; yang berubah hanya lapisan tampilan.
 
 | Bagian | Isi |
 |---|---|
@@ -41,7 +61,7 @@ atau isi pengaturan `lat` dan `lng` di tabel `settings`. Tanpa internet kartu me
 
 ## Login & akun
 Login memakai form biasa (username + kata sandi); tidak ada lagi tombol/akun uji yang mengisi form otomatis.
-Akun awal di bawah ini hanya dibuat di database **baru** (untuk pengembangan). **Ganti semua kata sandinya sebelum dipakai nyata**
+Akun awal di bawah ini hanya dibuat saat database **kosong** (untuk pengembangan). **Ganti semua kata sandinya sebelum dipakai nyata**
 (Kelola Akun, atau Profil → Ganti kata sandi).
 
 | Peran | Username | Kata sandi awal |
@@ -53,9 +73,8 @@ Akun awal di bawah ini hanya dibuat di database **baru** (untuk pengembangan). *
 | Humas | `humas` | `Rkn-Hms!9Vd1` |
 | Warga | `warga` / `warga2` | `Rkn-Wrg!2Nb6` |
 
-**Database lama (`instance/smartrt.db`) dimigrasi otomatis** saat aplikasi dijalankan: tabel `users` dibangun ulang agar menerima peran
-`humas` (data, id, dan kata sandi tetap), dan tabel `pendaftaran` ditambahkan. Akun Humas tidak dibuat otomatis di database lama;
-buat lewat **Admin → Kelola Akun → Peran: Humas**.
+> **Catatan perpindahan dari SQLite:** versi sebelumnya memakai berkas `instance/smartrt.db`. Berkas itu **tidak dipakai lagi** dan tidak dipindahkan
+> otomatis; MySQL mulai dari database baru yang berisi data awal di atas. Data yang sudah Anda tambahkan sendiri di SQLite perlu dimasukkan ulang.
 
 ## Pendaftaran warga mandiri
 Alur: `/daftar` (publik) → akun dibuat **nonaktif** → data diri + KTP/KK masuk ke antrean **Ketua RT** (menu *Pendaftaran Warga*, notifikasi lonceng,
@@ -106,18 +125,20 @@ Smart-RT-Flask/
 ├── jalankan.bat / .sh      jalan pintas: siapkan .venv, pasang modul, jalankan run.py
 ├── requirements.txt        daftar modul Python
 ├── README.md
-├── instance/               DATA yang dibuat saat aplikasi jalan (database, unggahan, kunci); aman dihapus untuk reset
+├── instance/               DATA yang dibuat saat aplikasi jalan (unggahan, kunci rahasia); database ada di MySQL
 ├── tests/
-│   ├── test_smoke.py       uji end-to-end seluruh alur & RBAC  ->  python -m pytest -q
-│   ├── test_humas_daftar.py uji peran Humas, pendaftaran warga, login, migrasi database lama
+│   ├── dbuji.py, conftest.py  bantuan uji: tiap uji memakai database MySQL sementara sendiri (otomatis dihapus)
+│   ├── test_smoke.py       uji end-to-end seluruh alur & RBAC  ->  python -m pytest -q   (MySQL harus Start)
+│   ├── test_mysql.py       uji lapisan MySQL: tabel, relasi, tipe data, constraint, upsert pengaturan
+│   ├── test_humas_daftar.py uji peran Humas, pendaftaran warga, login
 │   └── test_ntfy.py        uji notifikasi alarm yang berbunyi otomatis di HP (ntfy)
 └── smartrt/                SELURUH kode aplikasi
     ├── __init__.py         app factory, header keamanan, menu per peran
     ├── config.py           pengaturan aplikasi
-    ├── core.py             database, RBAC, CSRF, validasi, unggah aman, notifikasi
+    ├── core.py             koneksi MySQL (PyMySQL), RBAC, CSRF, validasi, unggah aman, notifikasi
     ├── ntfy_push.py        notifikasi prioritas tertinggi ke HP lewat aplikasi ntfy (berbunyi otomatis)
     ├── database/
-    │   ├── schema.sql      skema database (20 tabel)
+    │   ├── schema.sql      skema database MySQL (20 tabel, 27 relasi FOREIGN KEY)
     │   └── seed.py         akun & data awal
     ├── views/              (SEMUA route Python, satu file per fitur)
     │   ├── main.py         login, dashboard, notifikasi, profil, API JSON
@@ -171,10 +192,10 @@ Menambah file CSS baru -> daftarkan di `templates/layout/styles.html` (urutan pe
 
 ## Keamanan
 RBAC di setiap route · hash kata sandi (scrypt, Werkzeug) · token CSRF pada semua POST · cookie sesi HttpOnly + SameSite=Lax,
-sesi 4 jam, sesi diganti saat login · pembatasan 5x gagal login/5 menit · query berparameter (anti SQL injection) · Jinja autoescape (anti XSS) ·
+sesi 4 jam, sesi diganti saat login · pembatasan 5x gagal login/5 menit · query berparameter (anti SQL injection; PyMySQL meng-escape semua nilai) · Jinja autoescape (anti XSS) ·
 unggahan diperiksa isi berkasnya, dinamai acak, disajikan lewat route yang memeriksa hak akses · CSP, X-Frame-Options, nosniff · ekspor CSV anti formula-injection.
 
 ## Produksi
 Set `SECRET_KEY`, `COOKIE_SECURE=1` (HTTPS), ganti semua kata sandi awal, dan jalankan dengan
-`gunicorn "smartrt:create_app()"` di belakang HTTPS (nginx/Caddy). Untuk MySQL, ganti lapisan `core.db()` ke konektor MySQL
-(SQL yang dipakai standar; `datetime('now')`/`INSERT OR IGNORE` perlu disesuaikan).
+`gunicorn "smartrt:create_app()"` di belakang HTTPS (nginx/Caddy). Buat pengguna MySQL khusus (bukan `root` tanpa kata sandi) dan isi
+`DB_USER` / `DB_PASSWORD`; pengguna itu cukup diberi hak atas database `rukunin`.

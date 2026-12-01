@@ -158,7 +158,7 @@ def aksi(pid):
     if act == "tolak":
         alasan = text("catatan", "Alasan penolakan", 300)
         db().execute("UPDATE pendaftaran SET status='ditolak', catatan=?, diproses_oleh=?, "
-                     "diproses_pada=datetime('now','localtime') WHERE id=?", (alasan, u["id"], pid))
+                     "diproses_pada=NOW() WHERE id=?", (alasan, u["id"], pid))
         db().commit()
         log("daftar_tolak", f"#{pid} {p['username']}")
         notify([p["user_id"]], "Pendaftaran ditolak", alasan)
@@ -176,7 +176,8 @@ def aksi(pid):
     try:
         if w:                                        # hubungkan ke data warga yang sudah ada; hanya isi kolom yang masih kosong
             isi = ("nik", "kk", "jk", "tempat_lahir", "tgl_lahir", "alamat", "telepon", "pekerjaan")
-            sets = ", ".join(f"{c}=COALESCE(NULLIF({c},''),?)" for c in isi)
+            # kolom teks kosong ('') dianggap belum terisi; kolom DATE (tgl_lahir) hanya bisa NULL, tidak pernah ''
+            sets = ", ".join(f"{c}=COALESCE({c},?)" if c == "tgl_lahir" else f"{c}=COALESCE(NULLIF({c},''),?)" for c in isi)
             db().execute(f"UPDATE warga SET user_id=?, {sets} WHERE id=?",
                          [p["user_id"], *[p[c] for c in isi], w["id"]])
         else:
@@ -187,7 +188,7 @@ def aksi(pid):
                  p["telepon"], p["pekerjaan"], p["status_tinggal"]))
         db().execute("UPDATE users SET aktif=1 WHERE id=?", (p["user_id"],))
         db().execute("UPDATE pendaftaran SET status='disetujui', catatan=?, diproses_oleh=?, "
-                     "diproses_pada=datetime('now','localtime') WHERE id=?", (catatan, u["id"], pid))
+                     "diproses_pada=NOW() WHERE id=?", (catatan, u["id"], pid))
         db().commit()
     except Exception:
         db().rollback()

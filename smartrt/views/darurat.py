@@ -202,7 +202,7 @@ def stop_alarm():
     u = current_user()
     ex(
         "UPDATE alarm_darurat SET status='selesai', dihentikan_oleh=?, "
-        "dihentikan_pada=datetime('now','localtime') WHERE id=?",
+        "dihentikan_pada=NOW() WHERE id=?",
         (u["id"], alarm["id"])
     )
     log("darurat_stop", f"#{alarm['id']}")

@@ -5,6 +5,7 @@ cd /d "%~dp0"
 if exist ".venv\Scripts\python.exe" (
   echo ========================================================
   echo   RUKUN — Smart RT Digital
+  echo   PASTIKAN MySQL di XAMPP sudah di-Start.
   echo   Server sedang berjalan...
   echo   Buka di browser: http://localhost:5000
   echo   Tekan Ctrl+C untuk menghentikan server.
@@ -44,6 +45,7 @@ python -m pip install -q -r requirements.txt || (echo Gagal pip install. Cek kon
 echo.
 echo ========================================================
 echo   RUKUN — Smart RT Digital
+echo   PASTIKAN MySQL di XAMPP sudah di-Start.
 echo   Buka di browser: http://localhost:5000
 echo   Tekan Ctrl+C untuk menghentikan server.
 echo ========================================================

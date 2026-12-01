@@ -2,12 +2,11 @@
 import csv
 import io
 import re
-import sqlite3
 from datetime import date
 
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, session, url_for
 
-from ..core import (STATUS, Invalid, bulan_label, choice, current_user, datestr, db, get_settings, log, monthly,
+from ..core import (STATUS, DBError, Invalid, bulan_label, choice, current_user, datestr, db, get_settings, log, monthly,
                     my_warga_id, notify, num, q, roles_required, rupiah, save_image, saldo, scalar, text,
                     user_of_warga, users_by_role)
 
@@ -153,7 +152,7 @@ def ensure_iuran_bulanan():
                   "AND NOT EXISTS (SELECT 1 FROM tagihan t WHERE t.warga_id=w.id AND t.periode=? AND t.jenis=?)",
                   (per, per, NAMA_IURAN))
         for w in calon:
-            cur = db().execute("INSERT OR IGNORE INTO tagihan(warga_id,periode,jenis,nominal) VALUES(?,?,?,?)",
+            cur = db().execute("INSERT IGNORE INTO tagihan(warga_id,periode,jenis,nominal) VALUES(?,?,?,?)",
                                (w["id"], per, NAMA_IURAN, nominal))
             if cur.rowcount:
                 baru[w["id"]] = w["user_id"]
@@ -175,7 +174,7 @@ def _iuran_otomatis():
     if request.method == "GET" and session.get("uid") and request.endpoint in ("main.dashboard", "tagihan.index", "tagihan.saya"):
         try:
             ensure_iuran_bulanan()
-        except sqlite3.Error:
+        except DBError:
             db().rollback()
 
 
@@ -205,10 +204,10 @@ def _grup(t):
 def _lunas(t, metode, oleh, commit=True):
     """Tandai lunas + catat pemasukan kas, atomik dalam satu transaksi database."""
     d = db()
-    d.execute("UPDATE tagihan SET status='lunas', metode=?, tgl_bayar=date('now','localtime'), verified_by=?, catatan=NULL WHERE id=?",
+    d.execute("UPDATE tagihan SET status='lunas', metode=?, tgl_bayar=CURDATE(), verified_by=?, catatan=NULL WHERE id=?",
               (metode, oleh, t["id"]))
     d.execute("INSERT INTO transaksi(tipe,kategori,nominal,keterangan,tanggal,tagihan_id,created_by) "
-              "VALUES('pemasukan','Iuran Warga',?,?,date('now','localtime'),?,?)",
+              "VALUES('pemasukan','Iuran Warga',?,?,CURDATE(),?,?)",
               (t["nominal"], f"{t['jenis']} {t['periode']} - {t['nama']}", t["id"], oleh))
     if commit:
         d.commit()
@@ -240,7 +239,7 @@ def generate():
     periode = text("periode", "Periode", 7, pattern=r"\d{4}-(0[1-9]|1[0-2])")
     jenis = text("jenis", "Jenis tagihan", 60)
     nominal = num("nominal", "Nominal", 1000, 10 ** 8)
-    cur = db().execute("INSERT OR IGNORE INTO tagihan(warga_id,periode,jenis,nominal) "
+    cur = db().execute("INSERT IGNORE INTO tagihan(warga_id,periode,jenis,nominal) "
                        "SELECT id,?,?,? FROM warga WHERE aktif=1", (periode, jenis, nominal))
     n = cur.rowcount
     db().commit()

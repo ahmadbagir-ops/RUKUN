@@ -1,15 +1,15 @@
 """Foto profil: unggah, tampil di halaman, hapus, dan proteksi akses."""
 import os
 import re
-import sqlite3
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
+import dbuji  # noqa: E402
 from test_smoke import PNG, app, login, post, tok  # noqa: E402,F401
 
 
 def _foto(app, user="warga"):
-    con = sqlite3.connect(app.config["DATABASE"])
+    con = dbuji.buka(app)
     try:
         return con.execute("SELECT foto FROM users WHERE username=?", (user,)).fetchone()[0]
     finally:
@@ -65,18 +65,3 @@ def test_alarm_global_dimuat_di_semua_halaman(app):
         if r.status_code == 200:
             h = r.get_data(as_text=True)
             assert "js/alarm.js" in h and "window.RUKUNIN" in h
-
-
-def test_migrasi_kolom_foto_pada_db_lama(tmp_path):
-    from smartrt import create_app
-    db = str(tmp_path / "lama.db")
-    a = create_app({"DATABASE": db, "UPLOAD_FOLDER": str(tmp_path / "u"), "TESTING": True})
-    con = sqlite3.connect(db)
-    con.execute("ALTER TABLE users DROP COLUMN foto")      # tiru database lama
-    con.commit(); con.close()
-    with a.app_context():
-        from smartrt import core
-        core.init_db()
-    con = sqlite3.connect(db)
-    assert "foto" in [r[1] for r in con.execute("PRAGMA table_info(users)")]
-    con.close()

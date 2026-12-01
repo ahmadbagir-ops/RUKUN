@@ -1,13 +1,14 @@
-"""Uji role Humas, pendaftaran warga mandiri, login tanpa akun uji, dan migrasi database lama.
+"""Uji role Humas, pendaftaran warga mandiri, dan login tanpa akun uji.
 Jalankan:  python -m pytest -q tests/test_humas_daftar.py"""
 import io
 import os
 import re
 import shutil
-import sqlite3
 import sys
 
 import pytest
+
+import dbuji  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from smartrt import create_app, core  # noqa: E402
@@ -21,7 +22,7 @@ PW = {"admin": "Rkn-Adm!4Tq9", "ketua": "Rkn-Ktu!7Lw2", "sekretaris": "Rkn-Skr!3
 def app(tmp_path):
     core._FAILS.clear()
     core._HITS.clear()
-    return create_app({"DATABASE": str(tmp_path / "t.db"), "UPLOAD_FOLDER": str(tmp_path / "up"), "TESTING": True})
+    return create_app({**dbuji.config(), "UPLOAD_FOLDER": str(tmp_path / "up"), "TESTING": True})
 
 
 def tok(c):
@@ -95,7 +96,7 @@ def test_humas_rbac(app):
     # Pengumuman: buat sendiri, hapus miliknya, tidak boleh hapus milik Ketua
     r = post(h, "/pengumuman", {"judul": "Info Humas", "isi": "Kerja bakti Minggu"})
     assert r.status_code == 302
-    con = sqlite3.connect(app.config["DATABASE"])
+    con = dbuji.buka(app)
     mine = con.execute("SELECT id FROM pengumuman WHERE judul='Info Humas'").fetchone()[0]
     ketua_p = con.execute("SELECT id FROM pengumuman WHERE author_id=(SELECT id FROM users WHERE username='ketua') LIMIT 1").fetchone()[0]
     assert post(h, f"/pengumuman/{ketua_p}/hapus").status_code == 403
@@ -107,7 +108,7 @@ def test_humas_aspirasi_kegiatan_laporan(app):
     w, h, k = login(app, "warga"), login(app, "humas"), login(app, "ketua")
     post(w, "/aspirasi", {"judul": "Lampu jalan mati", "isi": "Mohon diperbaiki"})
     assert b"Lampu jalan mati" in h.get("/aspirasi").data
-    aid = sqlite3.connect(app.config["DATABASE"]).execute("SELECT id FROM aspirasi").fetchone()[0]
+    aid = dbuji.buka(app).execute("SELECT id FROM aspirasi").fetchone()[0]
     assert post(h, f"/aspirasi/{aid}/tanggapi", {"tanggapan": "Sudah kami teruskan"}).status_code == 302
     assert b"Sudah kami teruskan" in w.get("/aspirasi").data
     assert login(app, "bendahara").get("/aspirasi").status_code == 403                 # peran lain tetap tertutup
@@ -117,7 +118,7 @@ def test_humas_aspirasi_kegiatan_laporan(app):
     assert h.get(r.headers["Location"]).status_code == 200
     # Laporan: Ketua menunjuk Humas sebagai PJ, Humas dapat menindaklanjuti
     post(w, "/laporan/baru", {"judul": "Got mampet", "kategori": "Kebersihan", "deskripsi": "Banjir kecil", "lokasi": "Gang 2"})
-    con = sqlite3.connect(app.config["DATABASE"])
+    con = dbuji.buka(app)
     lid = con.execute("SELECT id FROM laporan").fetchone()[0]
     hid = con.execute("SELECT id FROM users WHERE username='humas'").fetchone()[0]
     assert h.get(f"/laporan/{lid}").status_code == 403                                 # belum ditunjuk
@@ -141,7 +142,7 @@ def test_admin_bisa_buat_akun_humas(app):
 def test_alur_daftar_setujui(app):
     c, r = kirim_daftar(app)
     assert r.status_code == 302 and r.headers["Location"].endswith("/daftar/terkirim")
-    con = sqlite3.connect(app.config["DATABASE"])
+    con = dbuji.buka(app)
     uid, aktif, role = con.execute("SELECT id, aktif, role FROM users WHERE username='calon1'").fetchone()
     assert (aktif, role) == (0, "warga")                                   # akun belum aktif, peran dikunci 'warga'
     assert con.execute("SELECT COUNT(*) FROM warga WHERE nik='3201010101950001'").fetchone()[0] == 0   # belum jadi warga
@@ -174,7 +175,7 @@ def test_alur_daftar_setujui(app):
 
     # Ketua menyetujui
     assert post(k, f"/pendaftaran/{pid}/aksi", {"aksi": "setujui"}).status_code == 302
-    con = sqlite3.connect(app.config["DATABASE"])
+    con = dbuji.buka(app)
     assert con.execute("SELECT aktif FROM users WHERE id=?", (uid,)).fetchone()[0] == 1
     w = con.execute("SELECT user_id, nama, alamat, telepon, status_tinggal FROM warga WHERE nik='3201010101950001'").fetchone()
     assert w == (uid, "Calon Warga Satu", "Jl. Melati No. 9", "081234567890", "Tetap")
@@ -188,7 +189,7 @@ def test_alur_daftar_setujui(app):
 
 def test_daftar_tolak_lalu_daftar_ulang(app):
     kirim_daftar(app)
-    con = sqlite3.connect(app.config["DATABASE"])
+    con = dbuji.buka(app)
     pid = con.execute("SELECT id FROM pendaftaran").fetchone()[0]
     k = login(app, "ketua")
     assert post(k, f"/pendaftaran/{pid}/aksi", {"aksi": "tolak"}).status_code == 302
@@ -201,14 +202,14 @@ def test_daftar_tolak_lalu_daftar_ulang(app):
     # daftar ulang dengan username yang sama diperbolehkan setelah ditolak
     _, r = kirim_daftar(app, nik="3201010101950001")
     assert r.status_code == 302
-    con = sqlite3.connect(app.config["DATABASE"])
+    con = dbuji.buka(app)
     assert con.execute("SELECT COUNT(*) FROM pendaftaran").fetchone()[0] == 2
     assert con.execute("SELECT COUNT(*) FROM users WHERE username='calon1'").fetchone()[0] == 1
 
 
 def test_daftar_hubungkan_ke_data_warga_yang_ada(app):
     # Joko Susilo sudah didata Ketua (tanpa akun); NIK-nya ada di seed.
-    con = sqlite3.connect(app.config["DATABASE"])
+    con = dbuji.buka(app)
     nik, nama = con.execute("SELECT nik, nama FROM warga WHERE user_id IS NULL LIMIT 1").fetchone()
     kirim_daftar(app, nik=nik, username="joko1")
     pid = con.execute("SELECT id FROM pendaftaran").fetchone()[0]
@@ -216,13 +217,13 @@ def test_daftar_hubungkan_ke_data_warga_yang_ada(app):
     assert nama.encode() in k.get(f"/pendaftaran/{pid}").data
     n_awal = con.execute("SELECT COUNT(*) FROM warga").fetchone()[0]
     post(k, f"/pendaftaran/{pid}/aksi", {"aksi": "setujui"})
-    con = sqlite3.connect(app.config["DATABASE"])
+    con = dbuji.buka(app)
     assert con.execute("SELECT COUNT(*) FROM warga").fetchone()[0] == n_awal            # tidak digandakan
     assert con.execute("SELECT u.username FROM warga w JOIN users u ON u.id=w.user_id WHERE w.nik=?", (nik,)).fetchone()[0] == "joko1"
 
 
 def test_daftar_validasi(app):
-    con = sqlite3.connect(app.config["DATABASE"])
+    con = dbuji.buka(app)
 
     def jumlah():
         return con.execute("SELECT (SELECT COUNT(*) FROM users), (SELECT COUNT(*) FROM pendaftaran)").fetchone()
@@ -265,7 +266,7 @@ def test_daftar_csrf_peran_dan_batas(app):
     # peran/aktif dari formulir tidak dipercaya
     d.update(csrf_token=tok(c), aktif="1", foto_ktp=(io.BytesIO(PNG), "ktp.png"))
     assert c.post("/daftar", data=d, content_type="multipart/form-data").status_code == 302
-    con = sqlite3.connect(app.config["DATABASE"])
+    con = dbuji.buka(app)
     assert con.execute("SELECT role, aktif FROM users WHERE username='calon1'").fetchone() == (("warga", 0))
     # Batas pendaftaran berhasil per IP: 5 per jam
     for i in range(2, 6):
@@ -280,50 +281,3 @@ def test_dashboard_ketua_menampilkan_pendaftaran_menunggu(app):
     assert b"Menunggu verifikasi Anda" not in k.get("/").data
     kirim_daftar(app)
     assert b"menunggu verifikasi Anda" in k.get("/").data
-
-
-# ---------------------------------------------------------------- migrasi database lama (CHECK role tanpa 'humas')
-def _buat_db_lama(path):
-    """Bangun database dengan skema LAMA (sebelum Humas & pendaftaran) beserta data yang saling terhubung."""
-    from smartrt.core import hash_pw
-    sql = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "smartrt", "database", "schema.sql"),
-               encoding="utf-8").read().split("-- Pendaftaran akun warga mandiri")[0]
-    sql = sql.replace("'bendahara','humas','warga'", "'bendahara','warga'")
-    con = sqlite3.connect(path)
-    con.executescript(sql)
-    assert "'humas'" not in con.execute("SELECT sql FROM sqlite_master WHERE name='users'").fetchone()[0]
-    for i, (u, role) in enumerate([("admin", "admin"), ("ketua", "ketua"), ("warga", "warga")], 1):
-        con.execute("INSERT INTO users(username,password_hash,nama,role) VALUES(?,?,?,?)", (u, hash_pw(PW[u]), u.title(), role))
-    con.execute("INSERT INTO warga(user_id,nik,nama,jk,alamat) VALUES(3,'3201010101900001','Warga','L','Jl. A')")
-    con.execute("INSERT INTO surat(warga_id,jenis,keperluan) VALUES(1,'Surat Keterangan Domisili','Pindah')")
-    con.execute("INSERT INTO surat_log(surat_id,status,oleh) VALUES(1,'diajukan',3)")
-    con.execute("INSERT INTO laporan(user_id,judul,kategori,deskripsi,lokasi,pj_id) VALUES(3,'L','Kebersihan','d','x',2)")
-    con.execute("INSERT INTO notifikasi(user_id,judul) VALUES(3,'halo')")
-    con.execute("INSERT INTO settings VALUES('nama_rt','RT 03')")
-    con.commit()
-    con.close()
-
-
-def test_migrasi_database_lama(tmp_path):
-    dst = tmp_path / "lama.db"
-    _buat_db_lama(dst)
-    con = sqlite3.connect(dst)
-    sebelum = con.execute("SELECT id, username, role, password_hash, created_at FROM users ORDER BY id").fetchall()
-    con.close()
-
-    app = create_app({"DATABASE": str(dst), "UPLOAD_FOLDER": str(tmp_path / "up"), "TESTING": True})
-    con = sqlite3.connect(dst)
-    assert "'humas'" in con.execute("SELECT sql FROM sqlite_master WHERE name='users'").fetchone()[0]
-    assert con.execute("SELECT id, username, role, password_hash, created_at FROM users ORDER BY id").fetchall() == sebelum
-    assert con.execute("SELECT COUNT(*) FROM warga").fetchone()[0] == 1
-    assert con.execute("SELECT COUNT(*) FROM surat").fetchone()[0] == 1 and con.execute("SELECT COUNT(*) FROM surat_log").fetchone()[0] == 1
-    assert con.execute("SELECT COUNT(*) FROM notifikasi").fetchone()[0] == 1 and con.execute("SELECT pj_id FROM laporan").fetchone()[0] == 2
-    assert con.execute("PRAGMA foreign_key_check").fetchall() == []
-    assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    # Admin bisa membuat akun Humas di database hasil migrasi; migrasi tidak mengulang saat aplikasi dijalankan lagi
-    a = login(app, "admin")
-    post(a, "/admin/akun", {"username": "humas", "nama": "Humas RT", "role": "humas", "password": "Rkn-Hms!9Vd1"})
-    assert login(app, "humas").get("/aspirasi").status_code == 200
-    app2 = create_app({"DATABASE": str(dst), "UPLOAD_FOLDER": str(tmp_path / "up"), "TESTING": True})
-    assert sqlite3.connect(dst).execute("SELECT COUNT(*) FROM users WHERE role='humas'").fetchone()[0] == 1
-    assert login(app2, "ketua").get("/").status_code == 200

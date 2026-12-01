@@ -82,7 +82,7 @@ def update(lid):
         pj = num("pj_id", "Penanggung jawab", 1, 10 ** 9, required=False)
         if pj and not scalar("SELECT 1 FROM users WHERE id=? AND aktif=1 AND role IN ('ketua','sekretaris','bendahara','humas')", (pj,)):
             raise Invalid("Penanggung jawab tidak valid.")
-    db().execute("UPDATE laporan SET status=?, catatan=?, pj_id=?, updated_at=datetime('now','localtime') WHERE id=?",
+    db().execute("UPDATE laporan SET status=?, catatan=?, pj_id=?, updated_at=NOW() WHERE id=?",
                  (status, catatan, pj, lid))
     db().commit()
     log("laporan_update", f"#{lid} -> {status}")

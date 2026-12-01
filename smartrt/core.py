@@ -1,16 +1,19 @@
-"""Inti aplikasi: database, keamanan (RBAC, CSRF, sesi), validasi input, notifikasi."""
+"""Inti aplikasi: database (MySQL), keamanan (RBAC, CSRF, sesi), validasi input, notifikasi."""
 import hmac
 import os
 import re
 import secrets
-import sqlite3
 import time
 import uuid
 from datetime import date, datetime, timedelta
-from functools import wraps
+from decimal import Decimal
+from functools import lru_cache, wraps
 from urllib.parse import urlparse
 
+import pymysql
 from flask import abort, current_app, g, redirect, request, session, url_for
+from pymysql.constants import FIELD_TYPE
+from pymysql.converters import conversions, through
 
 ROLES = {"admin": "Admin Sistem", "ketua": "Ketua RT", "sekretaris": "Sekretaris",
          "bendahara": "Bendahara", "humas": "Humas", "warga": "Warga"}
@@ -35,12 +38,149 @@ class Invalid(Exception):
     """Kesalahan validasi input; pesannya ditampilkan ke pengguna."""
 
 
-# ---------------------------------------------------------------- database
+# ---------------------------------------------------------------- database (MySQL / MariaDB XAMPP)
+# Kesalahan database yang perlu ditangani di route/aplikasi (dipakai di views dan app factory).
+DBError = pymysql.MySQLError
+IntegrityError = pymysql.IntegrityError          # data kembar (UNIQUE) atau relasi (FOREIGN KEY) tidak valid
+DataError = pymysql.DataError                    # data melebihi panjang/rentang kolom
+
+# Mode SQL sesi: STRICT agar data yang kepanjangan/salah ditolak (bukan dipotong diam-diam seperti bawaan XAMPP).
+_SQL_MODE = "STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION"
+CHARSET, COLLATION = "utf8mb4", "utf8mb4_general_ci"
+
+
+def _desimal(s):
+    """SUM()/AVG() di MySQL bertipe DECIMAL; ubah ke int (bila bulat) atau float agar hitungan Python tetap sederhana."""
+    d = Decimal(s)
+    return int(d) if d == d.to_integral_value() else float(d)
+
+
+def _konverter():
+    """Tanggal/waktu dikembalikan sebagai teks 'YYYY-MM-DD' / 'YYYY-MM-DD HH:MM:SS' (bukan objek date/datetime),
+    sehingga template dan perbandingan tanggal di seluruh aplikasi bekerja sama seperti sebelumnya."""
+    conv = dict(conversions)
+    for t in (FIELD_TYPE.DATE, FIELD_TYPE.NEWDATE, FIELD_TYPE.DATETIME, FIELD_TYPE.TIMESTAMP, FIELD_TYPE.TIME):
+        conv[t] = through
+    conv[FIELD_TYPE.DECIMAL] = conv[FIELD_TYPE.NEWDECIMAL] = _desimal
+    return conv
+
+
+_KONV = _konverter()
+
+
+class Row(tuple):
+    """Baris hasil query: dapat dibaca lewat nama kolom (r["nama"]) maupun nomor urut (r[0]), seperti sqlite3.Row."""
+
+    def __new__(cls, kolom, nilai):
+        self = super().__new__(cls, nilai)
+        self._kolom = kolom
+        return self
+
+    def __getitem__(self, k):
+        if isinstance(k, str):
+            try:
+                return tuple.__getitem__(self, self._kolom.index(k))
+            except ValueError:
+                raise KeyError(k) from None
+        return tuple.__getitem__(self, k)
+
+    def keys(self):
+        return list(self._kolom)
+
+
+class Cursor:
+    """Pembungkus kursor PyMySQL yang mengembalikan Row."""
+
+    def __init__(self, cur):
+        self._cur = cur
+        self._kolom = [d[0] for d in cur.description] if cur.description else []
+
+    lastrowid = property(lambda self: self._cur.lastrowid)
+    rowcount = property(lambda self: self._cur.rowcount)
+
+    def fetchone(self):
+        r = self._cur.fetchone()
+        return None if r is None else Row(self._kolom, r)
+
+    def fetchall(self):
+        return [Row(self._kolom, r) for r in self._cur.fetchall()]
+
+    def __iter__(self):
+        return iter(self.fetchall())
+
+    def close(self):
+        self._cur.close()
+
+
+@lru_cache(maxsize=512)
+def _terjemah(sql):
+    """Kode aplikasi memakai penanda '?'; PyMySQL memakai '%s' (dan '%' harafiah harus ditulis '%%')."""
+    out, kutip = [], None
+    for ch in sql:
+        if kutip:
+            out.append("%%" if ch == "%" else ch)
+            if ch == kutip:
+                kutip = None
+        elif ch in ("'", '"', "`"):
+            kutip = ch
+            out.append(ch)
+        elif ch == "?":
+            out.append("%s")
+        elif ch == "%":
+            out.append("%%")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+class Koneksi:
+    """Koneksi MySQL dengan antarmuka ringkas: execute(sql, args) -> Cursor, commit(), rollback(), close()."""
+
+    def __init__(self, con):
+        self._con = con
+
+    def execute(self, sql, args=()):
+        cur = self._con.cursor()
+        try:
+            cur.execute(_terjemah(sql), tuple(args))
+        except Exception:
+            cur.close()
+            raise
+        return Cursor(cur)
+
+    def commit(self):
+        self._con.commit()
+
+    def rollback(self):
+        self._con.rollback()
+
+    def close(self):
+        self._con.close()
+
+
+def connect(cfg, database=True, autocommit=False):
+    """Buka koneksi ke MySQL sesuai pengaturan (DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME)."""
+    try:
+        con = pymysql.connect(
+            host=cfg["DB_HOST"], port=int(cfg["DB_PORT"]), user=cfg["DB_USER"], password=cfg["DB_PASSWORD"],
+            database=cfg["DB_NAME"] if database else None, charset=CHARSET, conv=_KONV, autocommit=autocommit,
+            connect_timeout=10, init_command=f"SET SESSION sql_mode='{_SQL_MODE}'")
+    except pymysql.err.OperationalError as e:
+        if e.args and e.args[0] in (2002, 2003, 2006, 2013):       # server MySQL belum berjalan / tidak terjangkau
+            raise RuntimeError(
+                f"Tidak dapat terhubung ke MySQL di {cfg['DB_HOST']}:{cfg['DB_PORT']}. "
+                "Buka XAMPP Control Panel lalu klik Start pada MySQL, kemudian jalankan ulang aplikasi.") from e
+        if e.args and e.args[0] == 1045:
+            raise RuntimeError(
+                f"MySQL menolak pengguna '{cfg['DB_USER']}'. Periksa DB_USER / DB_PASSWORD "
+                "(bawaan XAMPP: user root dengan kata sandi kosong).") from e
+        raise
+    return Koneksi(con)
+
+
 def db():
     if "db" not in g:
-        g.db = sqlite3.connect(current_app.config["DATABASE"], timeout=15)
-        g.db.row_factory = sqlite3.Row
-        g.db.execute("PRAGMA foreign_keys=ON")
+        g.db = connect(current_app.config)
     return g.db
 
 
@@ -58,7 +198,9 @@ def q(sql, args=(), one=False):
 
 
 def scalar(sql, args=()):
-    r = db().execute(sql, args).fetchone()
+    cur = db().execute(sql, args)
+    r = cur.fetchone()
+    cur.close()
     return r[0] if r else None
 
 
@@ -69,71 +211,30 @@ def ex(sql, args=(), commit=True):
     return cur.lastrowid
 
 
+def _pecah_sql(teks):
+    """Pecah berkas .sql menjadi pernyataan satu per satu (komentar '--' dibuang)."""
+    bersih = "\n".join(re.sub(r"--.*$", "", baris) for baris in teks.splitlines())
+    return [s.strip() for s in bersih.split(";") if s.strip()]
+
+
 def init_db():
+    """Buat database (bila belum ada), tabel (idempoten), dan isi data awal (bila masih kosong)."""
     from .database.seed import seed
-    con = sqlite3.connect(current_app.config["DATABASE"])
-    con.execute("PRAGMA journal_mode=WAL")      # baca/tulis bersamaan dari banyak perangkat
+    cfg = current_app.config
+    nama = cfg["DB_NAME"]
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,64}", nama):
+        raise RuntimeError("DB_NAME hanya boleh berisi huruf, angka, dan garis bawah.")
+    server = connect(cfg, database=False)
+    server.execute(f"CREATE DATABASE IF NOT EXISTS `{nama}` CHARACTER SET {CHARSET} COLLATE {COLLATION}")
+    server.close()
+
+    con = connect(cfg)
     with open(os.path.join(current_app.root_path, "database", "schema.sql"), encoding="utf-8") as f:
-        con.executescript(f.read())
-    _migrasi_peran_humas(con)
-    _migrasi_foto_profil(con)
-    _migrasi_ttd_digital(con)
+        for stmt in _pecah_sql(f.read()):
+            con.execute(stmt)
     seed(con)
     con.commit()
     con.close()
-
-
-def _migrasi_foto_profil(con):
-    """Database lama belum punya kolom foto profil pada tabel users: tambahkan bila belum ada."""
-    kolom = [r[1] for r in con.execute("PRAGMA table_info(users)")]
-    if "foto" not in kolom:
-        con.execute("ALTER TABLE users ADD COLUMN foto TEXT")
-
-
-def _migrasi_ttd_digital(con):
-    """Database lama: tambah kolom tanda tangan digital, lalu beri surat yang sudah disetujui kode verifikasinya."""
-    def kolom(t):
-        return [r[1] for r in con.execute(f"PRAGMA table_info({t})")]
-    if "ttd_gambar" not in kolom("users"):
-        con.execute("ALTER TABLE users ADD COLUMN ttd_gambar TEXT")
-    if "ttd_token" not in kolom("surat"):
-        con.execute("ALTER TABLE surat ADD COLUMN ttd_token TEXT")
-        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_surat_ttd_token ON surat(ttd_token)")
-        for c in ("ttd_nama", "ttd_pada", "ttd_gambar"):
-            con.execute(f"ALTER TABLE surat ADD COLUMN {c} TEXT")
-    ada = {r[0]: r[1] for r in con.execute("SELECT nama,nilai FROM settings")}
-    ketua = con.execute("SELECT nama FROM users WHERE role='ketua' AND aktif=1 ORDER BY id LIMIT 1").fetchone()
-    nama = ada.get("nama_ttd") or (ketua[0] if ketua else "Ketua RT")
-    for sid, pada in con.execute(
-            "SELECT s.id, (SELECT MAX(created_at) FROM surat_log l WHERE l.surat_id=s.id AND l.status='disetujui') "
-            "FROM surat s WHERE s.status IN ('disetujui','selesai') AND s.ttd_token IS NULL").fetchall():
-        con.execute("UPDATE surat SET ttd_token=?, ttd_nama=?, ttd_pada=? WHERE id=?", (secrets.token_hex(16), nama, pada, sid))
-
-
-def _migrasi_peran_humas(con):
-    """Database lama punya CHECK(role IN (...)) tanpa 'humas'. SQLite tidak bisa mengubah CHECK,
-    jadi tabel users dibangun ulang (data & id tetap) hanya jika CHECK lama masih terpasang."""
-    sql = con.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").fetchone()[0]
-    if "'humas'" in sql:
-        return
-    con.commit()
-    con.execute("PRAGMA foreign_keys=OFF")
-    try:
-        con.execute("BEGIN")
-        baru = sql.replace("CREATE TABLE users", "CREATE TABLE users_baru", 1).replace(
-            "'bendahara','warga'", "'bendahara','humas','warga'")
-        if "'humas'" not in baru:
-            raise RuntimeError("Skema tabel users tidak dikenali; migrasi peran Humas dibatalkan.")
-        con.execute(baru)
-        con.execute("INSERT INTO users_baru SELECT * FROM users")
-        con.execute("DROP TABLE users")
-        con.execute("ALTER TABLE users_baru RENAME TO users")
-        con.commit()
-    except Exception:
-        con.rollback()
-        raise
-    finally:
-        con.execute("PRAGMA foreign_keys=ON")
 
 
 # ---------------------------------------------------------------- sesi & RBAC

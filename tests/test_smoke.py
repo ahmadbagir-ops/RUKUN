@@ -6,6 +6,8 @@ import sys
 
 import pytest
 
+import dbuji  # noqa: E402
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from smartrt import create_app  # noqa: E402
 
@@ -18,7 +20,7 @@ PW = {"admin": "Rkn-Adm!4Tq9", "ketua": "Rkn-Ktu!7Lw2", "sekretaris": "Rkn-Skr!3
 def app(tmp_path):
     from smartrt import core
     core._FAILS.clear()
-    return create_app({"DATABASE": str(tmp_path / "t.db"), "UPLOAD_FOLDER": str(tmp_path / "up"), "TESTING": True})
+    return create_app({**dbuji.config(), "UPLOAD_FOLDER": str(tmp_path / "up"), "TESTING": True})
 
 
 def tok(c):

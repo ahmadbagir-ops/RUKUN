@@ -10,6 +10,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
+import dbuji  # noqa: E402
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from smartrt import core, create_app, ntfy_push  # noqa: E402
 
@@ -27,7 +29,7 @@ def app(tmp_path, monkeypatch):
         return 200, "{}"
 
     monkeypatch.setattr(ntfy_push, "_post", post_palsu)
-    a = create_app({"DATABASE": str(tmp_path / "t.db"), "UPLOAD_FOLDER": str(tmp_path / "up"), "TESTING": True,
+    a = create_app({**dbuji.config(), "UPLOAD_FOLDER": str(tmp_path / "up"), "TESTING": True,
                     "NTFY_UJI": True, "NTFY_ASYNC": False,
                     "NTFY_TOPIC_FILE": str(tmp_path / "ntfy_topic.txt")})
     a.terkirim = terkirim

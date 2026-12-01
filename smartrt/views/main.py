@@ -47,7 +47,7 @@ def login():
                 session["uid"] = u["id"]
                 session.permanent = True
                 csrf_token()
-                ex("UPDATE users SET last_login=datetime('now','localtime') WHERE id=?", (u["id"],))
+                ex("UPDATE users SET last_login=NOW() WHERE id=?", (u["id"],))
                 log("login", username)
                 return redirect(safe_next(request.args.get("next"), url_for("main.dashboard")))
             login_fail(key)
@@ -114,9 +114,9 @@ def stats_for(u):
         card("akun", "Akun aktif", cnt("SELECT COUNT(*) FROM users WHERE aktif=1"), "users", url_for("admin.akun"))
         card("nonaktif", "Akun nonaktif", cnt("SELECT COUNT(*) FROM users WHERE aktif=0"), "key", url_for("admin.akun"))
         card("login24", "Login 24 jam terakhir",
-             cnt("SELECT COUNT(*) FROM users WHERE last_login>=datetime('now','localtime','-1 day')"), "user")
+             cnt("SELECT COUNT(*) FROM users WHERE last_login>=NOW() - INTERVAL 1 DAY"), "user")
         card("aktivitas", "Aktivitas hari ini",
-             cnt("SELECT COUNT(*) FROM activity_log WHERE date(created_at)=date('now','localtime')"), "list",
+             cnt("SELECT COUNT(*) FROM activity_log WHERE DATE(created_at)=CURDATE()"), "list",
              url_for("admin.log_aktivitas"))
         got = {r["role"]: r["n"] for r in q("SELECT role, COUNT(*) n FROM users WHERE aktif=1 GROUP BY role")}
         charts.append(dict(title="Akun aktif per peran", items=[(ROLES[k], got.get(k, 0)) for k in ROLES]))
@@ -206,7 +206,7 @@ def dashboard():
         laporan_baru=ui.laporan_terbaru(u, 3),
         pengumuman=q("SELECT * FROM pengumuman ORDER BY id DESC LIMIT 3"),
         ronda=q("SELECT r.tanggal, r.pos, w.nama, w.user_id FROM ronda r JOIN warga w ON w.id=r.warga_id "
-                "WHERE r.tanggal>=date('now','localtime') ORDER BY r.tanggal, r.id LIMIT 5"))
+                "WHERE r.tanggal>=CURDATE() ORDER BY r.tanggal, r.id LIMIT 5"))
 
 
 @bp.get("/api/stats")

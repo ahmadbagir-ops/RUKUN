@@ -1,6 +1,5 @@
 """Persuratan: Warga -> Sekretaris (periksa, draf, nomor) -> Ketua RT (setujui) -> Sekretaris (arsip) -> Selesai."""
 import secrets
-import sqlite3
 from datetime import date
 
 from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
@@ -11,7 +10,7 @@ try:
 except ImportError:          # tanpa modul QR, surat tetap bisa dicetak (tanpa gambar QR)
     segno = None
 
-from ..core import (Invalid, STATUS, choice, current_user, db, get_settings, log, my_warga_id, notify, q,
+from ..core import (IntegrityError, Invalid, STATUS, choice, current_user, db, get_settings, log, my_warga_id, notify, q,
                     roles_required, scalar, text, user_of_warga, users_by_role)
 
 bp = Blueprint("surat", __name__, url_prefix="/surat")
@@ -126,11 +125,11 @@ def aksi(sid):
     if s["status"] != asal:
         raise Invalid("Status surat sudah berubah. Muat ulang halaman.")
     note = text("catatan", "Catatan", 500, required=(act == "tolak"))
-    sets, args = ["status=?", "catatan=?", "updated_at=datetime('now','localtime')"], [tujuan, note]
+    sets, args = ["status=?", "catatan=?", "updated_at=NOW()"], [tujuan, note]
     if act == "setujui":
         # Tanda tangan digital: nama penanda tangan, waktu, gambar ttd, dan kode verifikasi DIKUNCI saat disetujui,
         # sehingga surat lama tidak berubah walaupun nanti Ketua RT diganti.
-        sets += ["ttd_token=?", "ttd_nama=?", "ttd_pada=datetime('now','localtime')", "ttd_gambar=?"]
+        sets += ["ttd_token=?", "ttd_nama=?", "ttd_pada=NOW()", "ttd_gambar=?"]
         args += [secrets.token_hex(16), get_settings().get("nama_ttd") or u["nama"], u["ttd_gambar"]]
     if act == "teruskan":
         draf = text("draf", "Draf surat", 4000)
@@ -141,7 +140,7 @@ def aksi(sid):
         args += [draf, nomor]
     try:
         db().execute(f"UPDATE surat SET {', '.join(sets)} WHERE id=?", [*args, sid])
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         raise Invalid("Nomor surat sudah dipakai surat lain.")
     db().execute("INSERT INTO surat_log(surat_id,status,oleh,catatan) VALUES(?,?,?,?)", (sid, tujuan, u["id"], note))
     db().commit()

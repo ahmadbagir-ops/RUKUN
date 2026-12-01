@@ -25,7 +25,13 @@ def _secret_key():
 
 class Config:
     SECRET_KEY = _secret_key()
-    DATABASE = os.environ.get("DATABASE", os.path.join(INSTANCE, "smartrt.db"))
+    # Database MySQL / MariaDB. Nilai bawaan = pengaturan XAMPP (user root, tanpa kata sandi, port 3306).
+    # Ubah lewat variabel lingkungan bila perlu, mis. DB_PASSWORD=rahasia
+    DB_HOST = os.environ.get("DB_HOST", "127.0.0.1")
+    DB_PORT = int(os.environ.get("DB_PORT", "3306"))
+    DB_USER = os.environ.get("DB_USER", "root")
+    DB_PASSWORD = os.environ.get("DB_PASSWORD", "")
+    DB_NAME = os.environ.get("DB_NAME", "rukunin")                 # dibuat otomatis bila belum ada
     UPLOAD_FOLDER = os.path.join(INSTANCE, "uploads")
     MAX_CONTENT_LENGTH = 10 * 1024 * 1024           # batas satu permintaan 10 MB (pendaftaran: KTP + KK, maks. 4 MB per berkas)
     SESSION_COOKIE_HTTPONLY = True

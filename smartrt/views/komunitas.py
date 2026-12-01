@@ -57,8 +57,8 @@ def pengumuman_hapus(pid):
 @roles_required("ketua", "sekretaris", "bendahara", "humas", "warga")
 def ronda():
     base = "SELECT r.*, w.nama, w.user_id FROM ronda r JOIN warga w ON w.id=r.warga_id "
-    mendatang = q(base + "WHERE r.tanggal>=date('now','localtime') ORDER BY r.tanggal, r.id")
-    lalu = q(base + "WHERE r.tanggal<date('now','localtime') ORDER BY r.tanggal DESC, r.id DESC LIMIT 15")
+    mendatang = q(base + "WHERE r.tanggal>=CURDATE() ORDER BY r.tanggal, r.id")
+    lalu = q(base + "WHERE r.tanggal<CURDATE() ORDER BY r.tanggal DESC, r.id DESC LIMIT 15")
     warga = q("SELECT id, nama FROM warga WHERE aktif=1 ORDER BY nama") if current_user()["role"] in ("ketua", "sekretaris") else []
     return render_template("komunitas/ronda.html", mendatang=mendatang, lalu=lalu, warga=warga, hari_ini=date.today().isoformat())
 
@@ -117,7 +117,7 @@ def aspirasi_tanggapi(aid):
     if not a:
         abort(404)
     tanggapan = text("tanggapan", "Tanggapan", 1000)
-    ex("UPDATE aspirasi SET status='ditanggapi', tanggapan=?, responded_by=?, responded_at=datetime('now','localtime') WHERE id=?",
+    ex("UPDATE aspirasi SET status='ditanggapi', tanggapan=?, responded_by=?, responded_at=NOW() WHERE id=?",
        (tanggapan, current_user()["id"], aid))
     notify([a["user_id"]], "Aspirasi Anda ditanggapi", a["judul"], url_for("komunitas.aspirasi"))
     flash("Tanggapan terkirim.", "ok")
@@ -269,7 +269,7 @@ def presensi(token):
     if request.method == "POST":
         if not k["aktif"]:
             raise Invalid("Presensi untuk kegiatan ini sudah ditutup.")
-        ex("INSERT OR IGNORE INTO presensi(kegiatan_id,user_id) VALUES(?,?)", (k["id"], u["id"]))
+        ex("INSERT IGNORE INTO presensi(kegiatan_id,user_id) VALUES(?,?)", (k["id"], u["id"]))
         log("presensi", k["nama"])
         flash(f"Kehadiran Anda di “{k['nama']}” tercatat.", "ok")
         return redirect(url_for("komunitas.kegiatan"))

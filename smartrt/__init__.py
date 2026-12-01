@@ -1,6 +1,5 @@
-"""Smart RT - Sistem Informasi Manajemen Lingkungan Digital (Flask + SQLite)."""
+"""Smart RT - Sistem Informasi Manajemen Lingkungan Digital (Flask + MySQL)."""
 import os
-import sqlite3
 
 from flask import Flask, flash, redirect, render_template, request, url_for
 from markupsafe import Markup
@@ -130,9 +129,14 @@ def create_app(test_config=None):
         flash(str(e), "error")
         return redirect(core.safe_back())
 
-    @app.errorhandler(sqlite3.IntegrityError)
+    @app.errorhandler(core.IntegrityError)
     def integrity(e):
         flash("Data tidak dapat disimpan: ada data kembar atau relasi yang tidak valid.", "error")
+        return redirect(core.safe_back())
+
+    @app.errorhandler(core.DataError)
+    def data_error(e):
+        flash("Data tidak dapat disimpan: isian terlalu panjang atau formatnya tidak sesuai.", "error")
         return redirect(core.safe_back())
 
     def page_error(code, title, msg):

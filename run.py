@@ -10,6 +10,7 @@ def pastikan_modul():
         import flask  # noqa: F401
         import segno  # noqa: F401
         import pymupdf  # noqa: F401  (unggah tanda tangan berbentuk PDF)
+        import pymysql  # noqa: F401  (penghubung ke MySQL XAMPP)
     except ImportError:
         req = os.path.join(os.path.dirname(os.path.abspath(__file__)), "requirements.txt")
         print("Memasang modul yang dibutuhkan (hanya sekali, butuh internet)...")

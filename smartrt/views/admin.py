@@ -74,7 +74,7 @@ def pengaturan():
         vals = {k: text(k, label, mx, required=(k in ("nama_rt",))) or "" for k, label, mx in PENGATURAN}
         vals["iuran_bulanan"] = str(num("iuran_bulanan", "Iuran bulanan", 1000, 10 ** 8))
         for k, v in vals.items():
-            ex("INSERT INTO settings(nama,nilai) VALUES(?,?) ON CONFLICT(nama) DO UPDATE SET nilai=excluded.nilai",
+            ex("INSERT INTO settings(nama,nilai) VALUES(?,?) ON DUPLICATE KEY UPDATE nilai=VALUES(nilai)",
                (k, v), commit=False)
         db().commit()
         log("pengaturan_ubah")
